@@ -1,0 +1,199 @@
+# RoboCore-v0.2
+
+""" 
+What changes from v0.1 to v0.2:
+
+1.Position stored as NumPy vector instead of separate x, y, z variables (DONE)
+2.Movement uses rotation matrix for directional movement (Partially Done, cant get the step after turning work)
+3.Sensor readings use Gaussian noise instead of pure random (Done)
+(Aborted)4.Battery and fuel tracked as NumPy compatible values (???)
+(Aborted)5.A simple gradient descent demonstration showing the robot finding optimal path  (What does it even mean? Its so forced.
+           Plus we dont have the function that defines the robot's path)
+"""
+""" 
+Planning:
+    1. Just put the xyz in a position array and update all related parameters
+    2. for rotation during movement first set a initial self_orientation = 0. AFter each rotation the angle
+        the angle adds on the orientation angle and that angle is used when step action is performed.
+        that is the position vector is multiplied by the matrix with the transformed vector and then
+        the new steps are added. Rotation will be an individual command without steps. User have to perform
+        the steps after rotation. So the code will be user commands rotate x degree => self_orientation =
+        self_orientation + x degree => the self_orientation will be inputted in the matrix formula =>
+        the rotation matrix will be multiplied to position vector. For rotation in clockwise and anti
+        clockwise direction the user will define it like Rotate x degree Clockwise and by default it will
+        be clock wise rotation if nothing mentioned. In case of counter clock wise rotation the x degree 
+        angle will be negative.
+        (Note:This is a coordinate system relative to the robot) {Totally messed up this plan}
+        **Has logic problem** What i said updates the initial position of robot if it rotates
+        which makes no sense. We need to apply the transformation to the next step robot takes
+        after rotation.
+"""
+
+import numpy as np
+import random
+
+class Robot:
+    def __init__(self, name):
+        self.name = name
+        self.sensor = Sensor()
+        self.battery = Battery()
+        self.motor = Motor()
+
+    def status(self):
+        print(f"Name: {self.name}")
+        print(f"Position: {self.motor.position}")
+        print(f"Fuel: {self.motor.fuel}")
+        print(f"Battery: {self.battery.battery}")
+
+    def is_operational(self):
+        return self.battery.battery > 0 and self.motor.fuel > 0
+
+    def __str__(self):
+        return f"Name: {self.name} | Temperature: {self.sensor.temperature} | Obstacle Distance: {self.sensor.obstacledist} | Current battery: {self.battery.battery} | Position(x,y,z): {self.motor.position}"
+
+class Battery:
+    def __init__(self, battery = 100):
+        self.battery = battery
+
+    def consume(self, amount):
+        self.battery -= amount
+        
+        
+    def recharge(self, amount):
+        self.battery += amount
+
+    @property
+    def battery(self):
+        return self._battery
+
+    @battery.setter
+    def battery(self, value):
+        if value > 100:
+            self._battery = 100
+        elif value < 0:
+            self._battery = 0
+        else:
+            self._battery = value
+
+class Motor:
+    def __init__(self, fuel = 100, x= 0.0, y = 0.0, z = 0.0, self_orientation = 0.0):
+        self.fuel = fuel
+        self.position = np.array([x, y, z])
+        self.new_position = np.array([0.0, 0.0, 0.0])
+        self.self_orientation = self_orientation
+
+    def rotate(self, angle, turn):
+            if turn == "Clockwise" or turn == "":
+                self.self_orientation += angle
+            elif turn == "Counter-Clockwise":
+                self.self_orientation -= angle
+            else:
+                print("Give a proper turning.")
+
+            self.position = self.position
+
+    def move(self, direction, steps):
+        if direction == "Forward":
+            self.new_position[0] += steps
+        elif direction == "Backward":
+            self.new_position[0] -= steps
+        elif direction == "Right":
+            self.new_position[1] += steps
+        elif direction == "Left":
+            self.new_position[1] -= steps
+        elif direction == "Up":
+            self.new_position[2] += steps
+        elif direction == "Down":
+            self.new_position[2] -= steps
+        else:
+            print("Specify the steps")
+
+        self._rotation = np.array([
+                [np.cos(self.self_orientation), -np.sin(self.self_orientation), 0],
+                [np.sin(self.self_orientation), np.cos(self.self_orientation), 0],
+                [0, 0, 1]
+            ])
+
+        self.position += np.matmul(self._rotation, self.new_position)
+        self.fuel -= 10 * steps
+
+    @property
+    def fuel(self):
+        return self._fuel
+    
+    @fuel.setter
+    def fuel(self, value):
+        if value > 100:
+            self._fuel = 100
+        elif value < 0:
+            self._fuel = 0
+        else:
+            self._fuel = value
+    
+    def __str__(self):
+        return f"Position(x,y,z): {self.position}, Fuel: {self.fuel}, Orientation: {self.self_orientation}"  
+
+
+
+class Sensor:
+    def __init__(self):
+        self.true_temperature = 50
+        self.true_obstacledist = 100
+        self.temperature_noise = 0.5
+        self.obstacledist_noise = 3
+
+    def scan(self):
+        self.temperature = np.random.normal(self.true_temperature, self.temperature_noise, 100)
+        self.obstacledist = np.random.normal(self.true_obstacledist, self.obstacledist_noise, 100)
+        return (np.mean(self.temperature), np.mean(self.obstacledist))
+
+    def __str__(self):
+        return f"Temperature: {self.temperature}, Obstacle Distance: {self.obstacledist}"
+    
+class Commands:
+    def __init__(self, robot):
+        self.robot = robot
+
+    def run(self):
+        while self.robot.is_operational():
+            self._commands = input("What is your command? ").title()
+            self.parts = self._commands.split()
+            
+            if len(self.parts) == 0:
+                continue
+            self.command = self.parts[0]
+
+            if self.command == "Move":
+                try:
+                    self.robot.motor.move(self.parts[1], int(self.parts[2]))
+                    print(self.robot.motor)
+                except (ValueError, IndexError):
+                    print("Specify steps")
+            elif self.command == "Rotate":
+                try:
+                    self.robot.motor.rotate(int(self.parts[1]), self.parts[2])
+                    print(self.robot.motor)
+                except (ValueError, IndexError):
+                    print("Specify degree of turning and turn angle")
+                
+            elif self.command == "Scan":
+                temp, dist = self.robot.sensor.scan()
+                print(f"Temperature: {temp} | Obstacle Distance: {dist}")
+            elif self.command == "Status":
+                self.robot.status()
+            elif self.command == "Recharge":
+                try:
+                    self.robot.battery.recharge(int(self.parts[1]))
+                    print(f"Battery: {self.robot.battery.battery}")
+                except (ValueError, IndexError):
+                    print("Specify amount")
+            elif self.command == "Quit":
+                print("Goodbye")
+                break
+            else:
+                print("Invalid Command")
+            
+
+robot1 = Robot("RoboCore")
+interface = Commands(robot1)
+interface.run()
